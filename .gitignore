@@ -1,26 +1,65 @@
-# Angular specific
+# Local toolchains, dependencies and frontend builds
+/.tools/
+node_modules/
+.pnpm-store/
+.vite/
+.cache/
 /dist/
-/out-tsc/
-/tmp/
-/coverage/
-/e2e/test-output/
-/.angular/
-.angular/
-
-# Node modules and dependency files
-/node_modules/
-
-# Environment files
-/.env
-
-# Angular CLI and build artefacts
-/.angular-cli.json
-/.ng/
-
-# TypeScript cache
 *.tsbuildinfo
 
-# Logs
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
+# .NET, Electron, Docker and offline builds
+bin/
+obj/
+/server/wwwroot/
+/out/
+/offline-kit/
+/web.tar
+/moldchecker-web.tar
+
+# Tests and diagnostics
+coverage/
+TestResults/
+/e2e/test-output/
+*.trx
+*.binlog
+*.log
+*.log.*
+*.har
+
+# Local settings and scan databases
+.env
+.env.*
+!.env.example
+!.env.sample
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# IDE and operating system files
+.vs/
+*.suo
+*.user
+/server/Properties/launchSettings.json
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Temporary directories, file backups and editor swap files
+tmp/
+temp/
+.tmp/
+.temp/
+*.tmp
+*.tmp.*
+*.temp
+*.temp.*
+*.bak
+*.orig
+*.rej
+*.swp
+*.swo
+*~
+~$*

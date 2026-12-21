@@ -1,0 +1,14 @@
+allowBuilds:
+  electron: true
+  esbuild: true
+  electron-winstaller: false
+  '@electron/rebuild': false
+  protobufjs: false
+  better-sqlite3: false
+  unrs-resolver: false
+  cpu-features: false
+  ssh2: false
+  app-builder-bin: true
+  '@swc/core': true
+minimumReleaseAgeExclude:
+  - vite@8.4.5

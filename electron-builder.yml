@@ -1,0 +1,20 @@
+appId: io.moldchecker.desktop
+productName: MoldChecker
+directories:
+  output: out/installer
+files:
+  - desktop/**
+  - dist/**
+electronDist: node_modules/electron/dist
+extraResources:
+  - from: out/server
+    to: server
+asar: true
+npmRebuild: false
+win:
+  target: nsis
+  signAndEditExecutable: false
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  artifactName: MoldChecker-Setup-${version}.exe
