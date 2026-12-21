@@ -61,6 +61,35 @@ public sealed class GuildHistoryTests
     }
 
     [Fact]
+    public async Task WarmFullScanVerifiesTheSameIdsAndFindsNewIdsWithUnchangedTotals()
+    {
+        var fixture = new History { ProvideCharacterId = true };
+        await using var provider = await Create(fixture);
+        var scanner = provider.GetRequiredService<Scanner>();
+        var target = Player.Parse(Target);
+        var cold = await scanner.Scan(target, [], (_, _) => {}, default);
+        await provider.GetRequiredService<Storage>().Save(new(Guid.NewGuid(), [cold]));
+
+        fixture.Rosters.Clear();
+        var warm = await scanner.Scan(target, [], (_, _) => {}, default);
+        Assert.Equal(new long[] { 1, 2, 3, 4, 5 }, cold.VerifiedIds!);
+        Assert.Equal(cold.VerifiedIds!, warm.VerifiedIds!);
+        Assert.Equal(cold.Discovered, warm.Discovered);
+        Assert.Equal(cold.Checked, warm.Checked);
+        Assert.Equal(cold.MatchedRuns, warm.MatchedRuns);
+        Assert.Equal(cold.HistoryWarning, warm.HistoryWarning);
+        Assert.Empty(fixture.Rosters);
+
+        fixture.ReplaceRun = true;
+        var updated = await scanner.Scan(target, [], (_, _) => {}, default);
+        Assert.Equal(warm.SeasonTotal, updated.SeasonTotal);
+        Assert.Equal(new long[] { 1, 2, 3, 4, 5, 8 }, updated.VerifiedIds!);
+        Assert.Equal(6, updated.Discovered);
+        Assert.Equal(6, updated.Checked);
+        Assert.Equal(8, Assert.Single(fixture.Rosters));
+    }
+
+    [Fact]
     public async Task ScansEachDungeonFromOneUrlAndSeparatesHistoryFromRosters()
     {
         var fixture = new History { IncludeSeeds = true };
@@ -145,7 +174,7 @@ public sealed class GuildHistoryTests
     private sealed class History : HttpMessageHandler
     {
         public string Season = "season-mn-2";
-        public bool IncludeSeeds, Later, ProvideCharacterId, HistoryFailed;
+        public bool IncludeSeeds, Later, ProvideCharacterId, HistoryFailed, ReplaceRun;
         public readonly System.Collections.Concurrent.ConcurrentBag<int> Listings = [];
         public readonly System.Collections.Concurrent.ConcurrentBag<int> Rosters = [];
         public readonly System.Collections.Concurrent.ConcurrentBag<int> Reviews = [];
@@ -172,7 +201,8 @@ public sealed class GuildHistoryTests
                 var zone = int.Parse(query["dungeonId"].ToString());
                 Listings.Add(zone);
                 if (HistoryFailed) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
-                int[] ids = zone switch { 16865 => [1,3,3], 9526 => [4], 9527 => [5], _ => [] };
+                var replacement = ReplaceRun ? 8 : 3;
+                int[] ids = zone switch { 16865 => [1, replacement, replacement], 9526 => [4], 9527 => [5], _ => [] };
                 return Ok(new { runs = ids.Select(id => (object)new { summary = new { keystone_run_id = id, season = Season } })
                     .Append(new { summary = new { keystone_run_id = 7, season = "season-old" } })
                     .Append(new { summary = new { keystone_run_id = -1 } }) });
@@ -231,7 +261,7 @@ public sealed class GuildHistoryTests
                 _ => [me]
             };
             return Ok(new { roster, mythic_level = id == 5 ? 16 : 20, dungeon = new {
-                name = id switch { 3 => "Altar of Fangs", 4 => "Kings' Rest", _ => "Temple of Sethraliss" }
+                name = id switch { 3 or 8 => "Altar of Fangs", 4 => "Kings' Rest", _ => "Temple of Sethraliss" }
             }});
         }
     }

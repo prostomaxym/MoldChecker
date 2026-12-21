@@ -27,15 +27,13 @@ public class Scanner(Raider api, Storage storage, Mode mode)
         IEnumerable<Member> Members(Roster roster) => roster.Members.Select(m =>
             m.Player is { Region: "" } p ? m with { Player = p with { Region = target.Region } } : m);
         bool SameNameRealm(Member member) => member.Player?.Key == target.Key;
-        async Task<Roster?> CheckRoster(RunId id, CancellationToken ct)
+        void RecordRoster(Roster? roster)
         {
-            var roster = await api.Details(id, ct);
             lock (sync)
             {
                 if (roster != null) rosters.Add(roster);
                 else failed++;
             }
-            return roster;
         }
 
         async Task Process<T>(T[] items, int start, int end, string label, Func<T, CancellationToken, Task> work)
@@ -94,7 +92,9 @@ public class Scanner(Raider api, Storage storage, Mode mode)
                     {
                         if (characterId > 0) break;
                         sampled.Add(sample);
-                        if (await CheckRoster(sample, token) is { } roster)
+                        var roster = await api.Details(sample, token);
+                        RecordRoster(roster);
+                        if (roster != null)
                             long.TryParse(Members(roster).FirstOrDefault(SameNameRealm)?.Id, out characterId);
                     }
                     if (characterId <= 0)
@@ -117,8 +117,10 @@ public class Scanner(Raider api, Storage storage, Mode mode)
                 }
             }
             // Without a current season, bare IDs remain unchecked in the report.
-            await Process(ids.Where(r => r.Season != "" && !sampled.Contains(r)).ToArray(),
-                fullHistory ? 15 : 5, 50, "Склади груп", CheckRoster);
+            var candidates = ids.Where(r => r.Season != "" && !sampled.Contains(r)).ToArray();
+            var cachedRosters = await api.CachedRosters(candidates, token);
+            await Process(candidates, fullHistory ? 15 : 5, 50, "Склади груп", async (id, ct) =>
+                RecordRoster(cachedRosters.TryGetValue(id, out var cached) ? cached : await api.Details(id, ct)));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
 
@@ -163,11 +165,13 @@ public class Scanner(Raider api, Storage storage, Mode mode)
                 if (review != null) history.AddReview(seed.ZoneId, review);
             });
             var indices = Enumerable.Range(0, findings.Count).Where(i => findings[i].Player != null).ToArray();
+            var cachedGuilds = await api.CachedGuilds(indices.Select(i => findings[i].Player!.Key), token);
             await Process(indices, 55, 100, "Гільдії", async (i, ct) =>
             {
                 Finding mate;
                 lock (sync) mate = findings[i];
-                var lookup = await api.Character(mate.Player!, false, ct);
+                var lookup = cachedGuilds.TryGetValue(mate.Player!.Key, out var cached)
+                    ? new Lookup<Profile>(cached, "ok") : await api.Character(mate.Player, false, ct);
                 var guild = lookup.Value?.Guild;
                 lock (sync) findings[i] = mate with
                 {
