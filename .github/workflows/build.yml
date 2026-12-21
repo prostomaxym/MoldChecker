@@ -1,0 +1,45 @@
+name: Build
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - run: npm install -g pnpm@11.25.0
+      - run: dotnet restore tests --locked-mode
+      - run: dotnet test tests --no-restore
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsc --noEmit
+      - run: pnpm test
+      - run: pnpm installer
+      - shell: pwsh
+        run: |
+          $app = Start-Process -FilePath out/installer/win-unpacked/MoldChecker.exe -ArgumentList '--smoke-test' -WindowStyle Hidden -Wait -PassThru
+          exit $app.ExitCode
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Windows-x64
+          path: out/installer/*Setup*.exe
+          if-no-files-found: error
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t moldchecker:web .
+      - run: |
+          docker run -d --name web -p 127.0.0.1:8080:8080 moldchecker:web
+          curl --retry 15 --retry-connrefused --retry-all-errors --fail http://localhost:8080/api/status
+          curl --fail http://localhost:8080/ | grep 'MoldChecker'
+          docker save moldchecker:web -o web.tar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Linux-web
+          path: web.tar

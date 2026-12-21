@@ -1,0 +1,39 @@
+{
+  "name": "moldchecker",
+  "version": "1.4.1",
+  "private": true,
+  "type": "module",
+  "description": "Сканер кирилиці для Raider.IO",
+  "author": "MoldChecker",
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@11.25.0",
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run --dir ui",
+    "web": "pnpm build && dotnet run --project server --no-launch-profile --no-restore --urls http://localhost:5000",
+    "publish:win": "dotnet publish server -c Release -r win-x64 --self-contained true --no-restore -o out/server",
+    "desktop": "pnpm build && pnpm publish:win && electron .",
+    "installer": "pnpm build && pnpm publish:win && node -p \"require('electron')\" && electron-builder --win nsis --x64 --publish never"
+  },
+  "dependencies": {
+    "@microsoft/signalr": "10.0.0"
+  },
+  "devDependencies": {
+    "@fontsource-variable/manrope": "5.3.2",
+    "@testing-library/dom": "10.4.1",
+    "@testing-library/react": "16.3.3",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "idb-keyval": "6.3.0",
+    "jsdom": "31.3.0",
+    "lucide-react": "1.94.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "5.9.3",
+    "vite": "8.4.5",
+    "vitest": "5.1.2"
+  }
+}

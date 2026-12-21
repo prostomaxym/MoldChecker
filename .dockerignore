@@ -1,0 +1,15 @@
+**
+!package.json
+!pnpm-workspace.yaml
+!pnpm-lock.yaml
+!index.html
+!tsconfig.json
+!vite.config.ts
+!ui/**
+!global.json
+!Directory.Build.props
+!server/**
+server/bin
+server/obj
+server/wwwroot
+server/Properties
