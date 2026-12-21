@@ -1,5 +1,7 @@
 # MoldChecker
 
+[![Build status](https://github.com/prostomaxym/MoldChecker/actions/workflows/build.yml/badge.svg)](https://github.com/prostomaxym/MoldChecker/actions/workflows/build.yml)
+
 MoldChecker checks Mythic+ teammates for Cyrillic characters in their names or current guilds. The Windows x64 app and the web client share a Ukrainian interface and report format.
 
 Contributors and coding assistants can start with the [repository instructions](AGENTS.md), [architecture guide](docs/ai/architecture.md) and [verification guide](docs/ai/verification.md).

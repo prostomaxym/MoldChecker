@@ -96,6 +96,25 @@ public sealed class ScannerTests
         Assert.Contains(second.Calls, s => s.Contains("realm=other"));
     }
 
+    [Fact]
+    public async Task BatchCacheReadIncludesLaterChunksAndFiltersExpiredGuilds()
+    {
+        await using var app = Server(new Fixture());
+        var store = app.Services.GetRequiredService<Storage>();
+        var api = app.Services.GetRequiredService<Raider>();
+        var keys = Enumerable.Range(0, 502).Select(i => $"eu|test|player{i}").ToArray();
+        var profile = new Profile("Гільдія", [], null, null);
+        foreach (var key in new[] { keys[0], keys[500], keys[501] })
+            await store.Cache("guild:" + key, profile, default);
+        await using var db = app.Services.GetRequiredService<IDbContextFactory<Database>>().CreateDbContext();
+        var expired = "guild:" + keys[500];
+        await db.Entries.Where(e => e.Id == expired).ExecuteUpdateAsync(s => s.SetProperty(e => e.Updated, 0L));
+
+        var cached = await api.CachedGuilds(keys, default);
+        Assert.Equal(new[] { keys[0], keys[501] }, cached.Keys.Order());
+        Assert.All(cached.Values, entry => Assert.Equal(profile.Guild, entry.Guild));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -144,17 +163,76 @@ public sealed class ScannerTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => second);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConcurrentLookupsShareRequestsAndCancelIndependently(bool guild)
+    {
+        var fixture = new Fixture { HoldLookup = true };
+        await using var app = Server(fixture);
+        var api = app.Services.GetRequiredService<Raider>();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var firstToken = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+
+        async Task<object?> Lookup(CancellationToken token) => guild
+            ? (await api.Character(Hero, false, token)).Value
+            : await api.Details(new("season-test", 1), token);
+
+        var first = Lookup(firstToken.Token);
+        await fixture.Started.Task.WaitAsync(timeout.Token);
+        var second = Lookup(timeout.Token);
+        firstToken.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await first.WaitAsync(timeout.Token));
+        Assert.False(second.IsCompleted);
+        fixture.Resume.SetResult();
+        Assert.NotNull(await second);
+        Assert.False(fixture.LookupCancelled.Task.IsCompleted);
+        Assert.Single(fixture.Calls);
+    }
+
+    [Fact]
+    public async Task RosterRequestCanRestartAfterItsLastCallerCancels()
+    {
+        var fixture = new Fixture { HoldLookup = true };
+        await using var app = Server(fixture);
+        var api = app.Services.GetRequiredService<Raider>();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+        var id = new RunId("season-test", 1);
+        var first = api.Details(id, cancel.Token);
+        await fixture.Started.Task.WaitAsync(timeout.Token);
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await first.WaitAsync(timeout.Token));
+        await fixture.LookupCancelled.Task.WaitAsync(timeout.Token);
+
+        var retry = api.Details(id, timeout.Token);
+        fixture.Resume.SetResult();
+        Assert.NotNull(await retry);
+        Assert.Equal(2, fixture.Calls.Count);
+    }
+
     sealed class Fixture : HttpMessageHandler
     {
-        public bool Hold, RateLimit;
+        public bool Hold, RateLimit, HoldLookup;
         public readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource Resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource LookupCancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly ConcurrentBag<string> Calls = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             var url = request.RequestUri!.PathAndQuery;
             Calls.Add(url);
+            if (HoldLookup)
+            {
+                Started.TrySetResult();
+                try { await Resume.Task.WaitAsync(token); }
+                catch (OperationCanceledException)
+                {
+                    LookupCancelled.TrySetResult();
+                    throw;
+                }
+            }
             if (RateLimit)
             {
                 var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);

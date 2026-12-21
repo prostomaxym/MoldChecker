@@ -28,6 +28,27 @@ public class Storage(IDbContextFactory<Database> factory)
         return JsonSerializer.Deserialize<T>(item.Json, Json);
     }
 
+    public async Task<Dictionary<TKey, T>> GetMany<TKey, T>(IEnumerable<TKey> keys, Func<TKey, string> entryId,
+        CancellationToken token, TimeSpan? lifetime = null) where TKey : notnull where T : class
+    {
+        token.ThrowIfCancellationRequested();
+        var byId = keys.Distinct().ToDictionary(entryId);
+        var result = new Dictionary<TKey, T>();
+        if (byId.Count == 0) return result;
+
+        var cutoff = lifetime == null ? long.MinValue : DateTime.UtcNow.Subtract(lifetime.Value).Ticks;
+        await using var db = await factory.CreateDbContextAsync(token);
+        foreach (var chunk in byId.Keys.Chunk(500))
+        {
+            var rows = await db.Entries.Where(row => chunk.Contains(row.Id) && row.Updated >= cutoff)
+                .Select(row => new { row.Id, row.Json }).ToArrayAsync(token);
+            foreach (var row in rows)
+                if (JsonSerializer.Deserialize<T>(row.Json, Json) is { } value)
+                    result.Add(byId[row.Id], value);
+        }
+        return result;
+    }
+
     private static Task Put(Database db, string id, object data, CancellationToken token)
     {
         var json = JsonSerializer.Serialize(data, Json);

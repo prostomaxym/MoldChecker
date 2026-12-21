@@ -65,6 +65,12 @@ public class Gate(Throttle throttle) : DelegatingHandler
 
 public class Raider(IHttpClientFactory factory, Storage storage)
 {
+    private static readonly TimeSpan GuildLifetime = TimeSpan.FromHours(6);
+    private readonly SharedRequests<RunId, Roster?> rosters = new();
+    private readonly SharedRequests<(string Player, bool Discover), Lookup<Profile>> profiles = new();
+    private readonly SharedRequests<string, RunId[]?> listings = new();
+    private readonly SharedRequests<string, RunStamp[]?> reviews = new();
+
     private static readonly string[] Fields = [
         "mythic_plus_recent_runs", "mythic_plus_best_runs", "mythic_plus_highest_level_runs",
         "mythic_plus_weekly_highest_level_runs", "mythic_plus_previous_weekly_highest_level_runs",
@@ -174,25 +180,28 @@ public class Raider(IHttpClientFactory factory, Storage storage)
         return [.. pool.Values];
     }
 
-    public async Task<RunStamp[]?> Review(Player player, RunStamp seed, CancellationToken token)
+    public Task<RunStamp[]?> Review(Player player, RunStamp seed, CancellationToken token)
     {
         // A real completion for this dungeon is required by the review API.
-        var result = await Fetch($"client/run-review?region={Uri.EscapeDataString(player.Region)}" +
+        var url = $"client/run-review?region={Uri.EscapeDataString(player.Region)}" +
             $"&realm={Uri.EscapeDataString(player.Realm)}&name={Uri.EscapeDataString(player.Name)}" +
             $"&dungeonId={seed.ZoneId}&keyLevel={seed.Level}&clearTimeMs={seed.ClearTimeMs}" +
-            $"&completedAt={Uri.EscapeDataString(seed.CompletedAt.UtcDateTime.ToString("O"))}", json =>
+            $"&completedAt={Uri.EscapeDataString(seed.CompletedAt.UtcDateTime.ToString("O"))}";
+        return reviews.Run(url, async ct => (await Fetch(url, json =>
             json.GetProperty("pastRuns").EnumerateArray()
-                .Select(item => ReadStamp(item, null, seed.ZoneId)).OfType<RunStamp>().ToArray(), token);
-        return result.Value;
+                .Select(item => ReadStamp(item, null, seed.ZoneId)).OfType<RunStamp>().ToArray(), ct)).Value, token);
     }
 
     // Same scored, all-roles, season-wide listing used by the 2.9 script.
     // Treat each ID as a candidate until run-details confirms the character.
-    public async Task<RunId[]?> ScoredRuns(long characterId, string season, int zone, CancellationToken token)
+    public Task<RunId[]?> ScoredRuns(long characterId, string season, int zone, CancellationToken token)
     {
-        var result = await Fetch("https://raiderio.com/api/characters/mythic-plus-runs" +
+        var url = "https://raiderio.com/api/characters/mythic-plus-runs" +
             $"?season={Uri.EscapeDataString(season)}&characterId={characterId}&dungeonId={zone}" +
-            "&role=all&specId=0&mode=scored&affixes=all&date=all", json =>
+            "&role=all&specId=0&mode=scored&affixes=all&date=all";
+        return listings.Run(url, async ct => (await Fetch(url, Read, ct)).Value, token);
+
+        RunId[] Read(JsonElement json)
         {
             var ids = new HashSet<RunId>();
             foreach (var row in json.GetProperty("runs").EnumerateArray())
@@ -203,14 +212,26 @@ public class Raider(IHttpClientFactory factory, Storage storage)
                 ids.Add(new(season, id));
             }
             return ids.ToArray();
-        }, token);
-        return result.Value;
+        }
     }
 
-    public async Task<Lookup<Profile>> Character(Player player, bool discover, CancellationToken token)
+    private static string GuildKey(string playerKey) => "guild:" + playerKey;
+    private static string RosterKey(RunId id) => $"run:{id.Season}:{id.Id}";
+
+    public Task<Dictionary<string, Profile>> CachedGuilds(IEnumerable<string> playerKeys, CancellationToken token) =>
+        storage.GetMany<string, Profile>(playerKeys, GuildKey, token, GuildLifetime);
+
+    public Task<Dictionary<RunId, Roster>> CachedRosters(IEnumerable<RunId> ids, CancellationToken token) =>
+        storage.GetMany<RunId, Roster>(ids, RosterKey, token);
+
+    public Task<Lookup<Profile>> Character(Player player, bool discover, CancellationToken token) =>
+        profiles.Run((player.Key, discover), ct => ReadCharacter(player, discover, ct), token);
+
+    private async Task<Lookup<Profile>> ReadCharacter(Player player, bool discover, CancellationToken token)
     {
-        var key = "guild:" + player.Key;
-        if (!discover && await storage.Get<Profile>(key, token, TimeSpan.FromHours(6)) is { } cached)
+        var key = GuildKey(player.Key);
+        // A concurrent scan may have filled a miss since the batch read.
+        if (!discover && await storage.Get<Profile>(key, token, GuildLifetime) is { } cached)
             return new(cached, "ok");
 
         var fields = discover ? "," + string.Join(',', Fields.Select(f =>
@@ -243,9 +264,13 @@ public class Raider(IHttpClientFactory factory, Storage storage)
         return result;
     }
 
-    public async Task<Roster?> Details(RunId id, CancellationToken token)
+    public Task<Roster?> Details(RunId id, CancellationToken token) =>
+        rosters.Run(id, ct => ReadDetails(id, ct), token);
+
+    private async Task<Roster?> ReadDetails(RunId id, CancellationToken token)
     {
-        var key = $"run:{id.Season}:{id.Id}";
+        var key = RosterKey(id);
+        // Recheck under the shared request in case another scan finished after the batch read.
         if (await storage.Get<Roster>(key, token) is { } cached) return cached;
         var result = await Fetch($"mythic-plus/run-details?season={id.Season}&id={id.Id}", json =>
         {
